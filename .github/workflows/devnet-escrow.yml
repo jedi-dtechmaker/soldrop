@@ -1,6 +1,7 @@
 name: Build or deploy escrow to Devnet
 
 on:
+  push:
   workflow_dispatch:
     inputs:
       operation:

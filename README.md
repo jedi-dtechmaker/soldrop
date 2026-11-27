@@ -27,10 +27,10 @@ programs/escrow       Anchor program
 
 ## Deploy the escrow with GitHub Actions
 
-The workflow in `.github/workflows/devnet-escrow.yml` builds the program on a GitHub-hosted runner, so the Solana and Anchor toolchains do not need to be installed locally. It supports a **build** run without deployment credentials and a separate **deploy** run that targets Solana Devnet. It only runs from the repository's default branch and does not run automatically on pushes or pull requests.
+The workflow in `.github/workflows/devnet-escrow.yml` builds the program on a GitHub-hosted runner, so the Solana and Anchor toolchains do not need to be installed locally. It runs a **build** without deployment credentials on pushes to the default branch and supports a separate manual **deploy** run that targets Solana Devnet. It does not run on pull requests.
 
 1. Create an empty GitHub repository and push this project, including the workflow and `Cargo.lock`. Before committing, inspect `git status` and ensure no `.env`, `.secrets`, keypair JSON, or `target` files are staged. They are excluded by `.gitignore`.
-2. On GitHub, open **Actions → Build or deploy escrow to Devnet → Run workflow**. Select the default branch, choose **build**, and run it. This checks the remote toolchain without requiring secrets or spending test SOL. The hosted runner is temporary; the workflow rebuilds for a deploy run.
+2. On GitHub, open **Actions → Build or deploy escrow to Devnet** and check the build started by your push. You can also use **Run workflow** and select **build**. This checks the remote toolchain without requiring secrets or spending test SOL. The hosted runner is temporary; the workflow rebuilds for a deploy run.
 3. Fund the Devnet deployer wallet using the [Solana faucet](https://faucet.solana.com/). If you have the Solana CLI installed, its public address can be obtained from the local keypair:
 
    ```sh
