@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: soldrop-devnet-escrow
+  group: soldrop-devnet-escrow-direct
   cancel-in-progress: false
 
 jobs:
@@ -28,7 +28,6 @@ jobs:
     timeout-minutes: 45
     env:
       SOLANA_VERSION: '2.1.0'
-      ANCHOR_VERSION: '0.31.1'
       # Solana 2.1's bundled tools cannot read this workspace's v4 Cargo.lock.
       PLATFORM_TOOLS_VERSION: 'v1.52'
       SOLANA_RPC: https://api.devnet.solana.com
@@ -53,14 +52,6 @@ jobs:
           sh "$RUNNER_TEMP/solana-install.sh"
           echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
 
-      - name: Install Anchor CLI
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo install --git https://github.com/coral-xyz/anchor --tag "v${ANCHOR_VERSION}" anchor-cli --locked
-          solana --version
-          anchor --version
-
       - name: Check configured program address
         shell: bash
         run: |
@@ -83,10 +74,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$HOME/.config/solana"
-          solana-keygen new --no-bip39-passphrase --silent --outfile "$HOME/.config/solana/id.json"
+          # Solana 2.1 expects this cache directory when selecting a tools version.
+          mkdir -p "$HOME/.cache/solana"
+          solana --version
           set +e
-          anchor build -- --tools-version "$PLATFORM_TOOLS_VERSION" 2>&1 | tee "$RUNNER_TEMP/escrow-build.log"
+          cargo build-sbf --manifest-path programs/escrow/Cargo.toml --tools-version "$PLATFORM_TOOLS_VERSION" -- --locked 2>&1 | tee "$RUNNER_TEMP/escrow-build.log"
           build_status=${PIPESTATUS[0]}
           set -e
           if [[ "$build_status" -ne 0 ]]; then
@@ -102,6 +94,7 @@ jobs:
             exit "$build_status"
           fi
           test -f target/deploy/escrow.so
+          git diff --exit-code -- Anchor.toml programs/escrow/src/lib.rs Cargo.lock
 
       - name: Restore and verify deployment keypairs
         if: inputs.operation == 'deploy'
