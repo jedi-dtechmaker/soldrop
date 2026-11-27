@@ -1,0 +1,6 @@
+[programs.devnet]
+escrow = "Gq5JeW5xHArcuQQDWVL8QEmjfr3Aw8gwopHFFmZng3fQ"
+
+[provider]
+cluster = "Devnet"
+wallet = "~/.config/solana/id.json"

@@ -1,0 +1,23 @@
+node_modules/
+.next/
+dist/
+*.tsbuildinfo
+target/
+.anchor/
+test-ledger/
+.DS_Store
+
+# Environment files can contain credentials. Commit examples only.
+.env
+.env.*
+!.env.example
+
+# Solana keypairs are secrets.
+*-keypair.json
+id.json
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+# Local Devnet wallet keypairs
+.secrets/

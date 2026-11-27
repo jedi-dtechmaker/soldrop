@@ -1,0 +1,130 @@
+name: Build or deploy escrow to Devnet
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: 'Choose build to verify, or deploy to publish on Devnet'
+        type: choice
+        options:
+          - build
+          - deploy
+        default: build
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: soldrop-devnet-escrow
+  cancel-in-progress: false
+
+jobs:
+  escrow:
+    # Only run the workflow and use deployment secrets from the default branch.
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SOLANA_VERSION: '2.1.0'
+      ANCHOR_VERSION: '0.31.1'
+      # Solana 2.1's bundled tools cannot read this workspace's v4 Cargo.lock.
+      PLATFORM_TOOLS_VERSION: 'v1.52'
+      SOLANA_RPC: https://api.devnet.solana.com
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libudev-dev pkg-config libssl-dev
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: Install Solana CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -sSfL "https://release.anza.xyz/v${SOLANA_VERSION}/install" -o "$RUNNER_TEMP/solana-install.sh"
+          sh "$RUNNER_TEMP/solana-install.sh"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+
+      - name: Install Anchor CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo install --git https://github.com/coral-xyz/anchor --tag "v${ANCHOR_VERSION}" anchor-cli --locked
+          solana --version
+          anchor --version
+
+      - name: Check configured program address
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import re
+          import tomllib
+          from pathlib import Path
+
+          config = tomllib.loads(Path('Anchor.toml').read_text())
+          program_id = config['programs']['devnet']['escrow']
+          source = Path('programs/escrow/src/lib.rs').read_text()
+          match = re.search(r'declare_id!\("([^"]+)"\)', source)
+          if not match or match.group(1) != program_id:
+              raise SystemExit('Anchor.toml and declare_id! must contain the same program ID.')
+          print('Configured program ID:', program_id)
+          PY
+
+      - name: Build escrow
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.config/solana"
+          solana-keygen new --no-bip39-passphrase --silent --outfile "$HOME/.config/solana/id.json"
+          anchor build -- --tools-version "$PLATFORM_TOOLS_VERSION"
+          test -f target/deploy/escrow.so
+
+      - name: Restore and verify deployment keypairs
+        if: inputs.operation == 'deploy'
+        shell: bash
+        env:
+          PROGRAM_KEYPAIR_JSON: ${{ secrets.ESCROW_PROGRAM_KEYPAIR }}
+          DEPLOYER_KEYPAIR_JSON: ${{ secrets.DEVNET_DEPLOYER_KEYPAIR }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$PROGRAM_KEYPAIR_JSON" || -z "$DEPLOYER_KEYPAIR_JSON" ]]; then
+            echo 'Add ESCROW_PROGRAM_KEYPAIR and DEVNET_DEPLOYER_KEYPAIR to repository secrets.' >&2
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$PROGRAM_KEYPAIR_JSON" > "$RUNNER_TEMP/escrow-keypair.json"
+          printf '%s' "$DEPLOYER_KEYPAIR_JSON" > "$RUNNER_TEMP/deployer-keypair.json"
+          expected_id="$(python3 -c "import tomllib; print(tomllib.load(open('Anchor.toml','rb'))['programs']['devnet']['escrow'])")"
+          actual_id="$(solana-keygen pubkey "$RUNNER_TEMP/escrow-keypair.json")"
+          if [[ "$actual_id" != "$expected_id" ]]; then
+            echo 'The program keypair does not match the program ID in Anchor.toml.' >&2
+            exit 1
+          fi
+          echo "Deploying program: $actual_id"
+          echo "Deployer public address: $(solana-keygen pubkey "$RUNNER_TEMP/deployer-keypair.json")"
+          solana balance --keypair "$RUNNER_TEMP/deployer-keypair.json" --url "$SOLANA_RPC"
+
+      - name: Deploy and verify on Devnet
+        if: inputs.operation == 'deploy'
+        shell: bash
+        run: |
+          set -euo pipefail
+          solana program deploy target/deploy/escrow.so \
+            --program-id "$RUNNER_TEMP/escrow-keypair.json" \
+            --keypair "$RUNNER_TEMP/deployer-keypair.json" \
+            --url "$SOLANA_RPC"
+          program_id="$(solana-keygen pubkey "$RUNNER_TEMP/escrow-keypair.json")"
+          solana program show "$program_id" --url "$SOLANA_RPC"
+
+      - name: Delete restored keypairs
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/escrow-keypair.json" "$RUNNER_TEMP/deployer-keypair.json"
