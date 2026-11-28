@@ -131,7 +131,7 @@ jobs:
             --keypair "$RUNNER_TEMP/deployer-keypair.json" \
             --url "$SOLANA_RPC"
           program_id="$(solana-keygen pubkey "$RUNNER_TEMP/escrow-keypair.json")"
-          solana program show "$program_id" --url "$SOLANA_RPC"
+          solana program show "$program_id" --keypair "$RUNNER_TEMP/deployer-keypair.json" --url "$SOLANA_RPC"
 
       - name: Delete restored keypairs
         if: always()
