@@ -4,6 +4,17 @@ import {ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, createAssociatedTokenAcco
 
 export const rpc = new Connection(process.env.NEXT_PUBLIC_SOLANA_RPC_URL || 'https://api.devnet.solana.com', 'confirmed');
 export const mint = new PublicKey(process.env.NEXT_PUBLIC_USDC_MINT || '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU');
+export async function usdcBalance(owner: PublicKey): Promise<string> {
+ const account = getAssociatedTokenAddressSync(mint, owner);
+ if (!await rpc.getAccountInfo(account)) return '0.00';
+ const {value} = await rpc.getTokenAccountBalance(account);
+ return Number(value.uiAmountString ?? '0').toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 6});
+}
+export async function checkSenderFeePayer(owner: PublicKey): Promise<void> {
+ const account = await rpc.getAccountInfo(owner);
+ if (!account || account.lamports === 0) throw new Error('This wallet has no Devnet SOL. Copy its address and request test SOL from faucet.solana.com, then try again.');
+ if (!account.owner.equals(SystemProgram.programId) || account.executable) throw new Error('This wallet cannot pay Solana transaction fees. Check that the signed-in wallet is a standard Solana account.');
+}
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789#@$&!';
 export function generateCode(): string { let code = ''; while (code.length < 8) { const b = crypto.getRandomValues(new Uint8Array(1))[0]; if (b < Math.floor(256 / alphabet.length) * alphabet.length) code += alphabet[b % alphabet.length]; } return code; }
 export async function hashCode(code: string): Promise<Buffer> { return Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code.trim().toUpperCase()))); }

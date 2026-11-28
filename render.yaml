@@ -1,0 +1,26 @@
+services:
+  - type: worker
+    name: soldrop-bot
+    runtime: node
+    plan: starter
+    buildCommand: corepack enable && pnpm install --frozen-lockfile --prod=false
+    startCommand: pnpm --filter @soldrop/bot start
+    disk:
+      name: soldrop-rate-limits
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: 22.22.0
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: FEE_PAYER_KEYPAIR_JSON
+        sync: false
+      - key: ESCROW_PROGRAM_ID
+        value: Gq5JeW5xHArcuQQDWVL8QEmjfr3Aw8gwopHFFmZng3fQ
+      - key: SOLANA_RPC_URL
+        value: https://api.devnet.solana.com
+      - key: USDC_MINT
+        value: 4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU
+      - key: RATE_LIMIT_DB_PATH
+        value: /var/data/soldrop-rate-limit.sqlite

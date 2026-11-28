@@ -1,8 +1,8 @@
 import {test, mock} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {Keypair, PublicKey} from '@solana/web3.js';
-import {amountUnits, buildDrop, generateCode, hashCode, rpc} from './solana';
+import {Keypair, PublicKey, SystemProgram} from '@solana/web3.js';
+import {amountUnits, buildDrop, checkSenderFeePayer, generateCode, hashCode, rpc, usdcBalance} from './solana';
 
 test('claim codes are mobile-friendly and normalize before hashing', async () => {
  for(let i=0;i<100;i++) assert.match(generateCode(), /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789#@$&!]{8}$/);
@@ -11,6 +11,23 @@ test('claim codes are mobile-friendly and normalize before hashing', async () =>
 test('amounts are converted exactly and invalid amounts are rejected', () => {
  assert.equal(amountUnits('15.000001'), 15000001n);
  for(const invalid of ['0','-1','1.0000001','1e4','NaN','']) assert.throws(() => amountUnits(invalid));
+});
+test('USDC balance handles new wallets and displays token units', async () => {
+ const owner = Keypair.generate().publicKey;
+ const account = mock.method(rpc, 'getAccountInfo', async () => null);
+ try { assert.equal(await usdcBalance(owner), '0.00'); } finally { account.mock.restore(); }
+ const existing = mock.method(rpc, 'getAccountInfo', async () => ({data:Buffer.alloc(0), executable:false, lamports:1, owner, rentEpoch:0}));
+ const balance = mock.method(rpc, 'getTokenAccountBalance', async () => ({context:{slot:1},value:{amount:'15000001',decimals:6,uiAmount:15.000001,uiAmountString:'15.000001'}}));
+ try { assert.equal(await usdcBalance(owner), '15.000001'); } finally { existing.mock.restore(); balance.mock.restore(); }
+});
+test('fee payer requires funded system-owned wallet', async () => {
+ const owner = Keypair.generate().publicKey;
+ const missing = mock.method(rpc, 'getAccountInfo', async () => null);
+ try { await assert.rejects(checkSenderFeePayer(owner), /no Devnet SOL/); } finally { missing.mock.restore(); }
+ const unsupported = mock.method(rpc, 'getAccountInfo', async () => ({data:Buffer.alloc(0), executable:false, lamports:1, owner, rentEpoch:0}));
+ try { await assert.rejects(checkSenderFeePayer(owner), /cannot pay/); } finally { unsupported.mock.restore(); }
+ const funded = mock.method(rpc, 'getAccountInfo', async () => ({data:Buffer.alloc(0), executable:false, lamports:1, owner:SystemProgram.programId, rentEpoch:0}));
+ try { await checkSenderFeePayer(owner); } finally { funded.mock.restore(); }
 });
 test('create and cancel encode the same drop PDA and never put the code in transaction data', async () => {
  const sender = Keypair.generate().publicKey; const program = Keypair.generate().publicKey; const authority = Keypair.generate().publicKey;

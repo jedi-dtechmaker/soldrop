@@ -1,24 +1,33 @@
 'use client';
 import {PrivyProvider, usePrivy} from '@privy-io/react-auth';
-import {useSignTransaction, useWallets} from '@privy-io/react-auth/solana';
+import {defaultSolanaRpcsPlugin, useSignTransaction, useWallets} from '@privy-io/react-auth/solana';
+import {createSolanaRpc, createSolanaRpcSubscriptions} from '@solana/kit';
 import {PublicKey, Transaction} from '@solana/web3.js';
-import {getAssociatedTokenAddressSync} from '@solana/spl-token';
 import {ArrowDownLeft, ArrowRight, ArrowUpRight, Check, Copy, Gift, Home, LogOut, MessageCircle, RefreshCw, Send, ShieldCheck, Sparkles, Wallet} from 'lucide-react';
 import {useCallback, useEffect, useState} from 'react';
-import {amountUnits, buildDrop, generateCode, mint, rpc} from '../lib/solana';
+import {amountUnits, buildDrop, checkSenderFeePayer, generateCode, rpc, usdcBalance} from '../lib/solana';
 
 type Drop = {code:string; amount:string; recipient:string; signature?:string; status:'pending'|'sent'|'cancelled'};
+const devnetRpcUrl = process.env.NEXT_PUBLIC_SOLANA_RPC_URL || 'https://api.devnet.solana.com';
+const privySolanaConfig = {
+ rpcs: {'solana:devnet': {
+  rpc: createSolanaRpc(devnetRpcUrl),
+  rpcSubscriptions: createSolanaRpcSubscriptions(devnetRpcUrl.replace(/^http/, 'ws')),
+  blockExplorerUrl: 'https://explorer.solana.com/?cluster=devnet',
+ }},
+};
+const defaultSolanaRpcs = defaultSolanaRpcsPlugin();
 function Dashboard() {
  const {ready, authenticated, login, logout} = usePrivy(); const {wallets} = useWallets(); const {signTransaction} = useSignTransaction(); const wallet = wallets[0];
  const [balance,setBalance] = useState<string>('—'); const [amount,setAmount] = useState(''); const [recipient,setRecipient] = useState(''); const [command,setCommand] = useState(''); const [confirm,setConfirm] = useState(false); const [drops,setDrops] = useState<Drop[]>([]); const [error,setError] = useState(''); const [busy,setBusy] = useState(false); const [copied,setCopied] = useState('');
  const address = wallet?.address; const storageKey = `soldrop:${address}`;
- const refresh = useCallback(async () => { if (!address) return; try { const ata = getAssociatedTokenAddressSync(mint,new PublicKey(address)); const value = await rpc.getTokenAccountBalance(ata); setBalance(Number(value.value.amount).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6})); } catch { setBalance('Unavailable'); } },[address]);
+ const refresh = useCallback(async () => { if (!address) return; try { setBalance(await usdcBalance(new PublicKey(address))); } catch { setBalance('Unavailable'); } },[address]);
  useEffect(() => { if (!address) {setDrops([]); return;} try {setDrops(JSON.parse(localStorage.getItem(storageKey) || '[]'));} catch {setDrops([]);} void refresh(); },[address,storageKey,refresh]);
  function save(list:Drop[]) {setDrops(list); localStorage.setItem(storageKey,JSON.stringify(list));}
  function review() { try { amountUnits(amount); if (!recipient.trim()) throw Error('Add a recipient name.'); setError(''); setConfirm(true); } catch(e) {setError(e instanceof Error ? e.message : 'Check the amount.');} }
  function parse() { const match = command.trim().match(/^(?:send|give|gift)\s+\$?(\d+(?:\.\d{1,6})?)\s*(?:usdc|usd|dollars?)?\s+to\s+(.+?)\s*[.!]?$/i); if (!match) {setError('Try “Send $15 to Mom”.'); return;} setAmount(match[1]); setRecipient(match[2]); setError(''); setConfirm(true); }
- async function transact(tx:Transaction) { if (!wallet) throw Error('Your Solana wallet is still loading.'); const {signedTransaction} = await signTransaction({transaction:tx.serialize({requireAllSignatures:false,verifySignatures:false}),wallet}); const sig = await rpc.sendRawTransaction(signedTransaction); const result = await rpc.confirmTransaction(sig, 'confirmed'); if (result.value.err) throw Error('The transaction failed on Devnet.'); return sig; }
- async function create() { if (!address || !wallet) return; let code = ''; try {setBusy(true); setError(''); const units=amountUnits(amount); code=generateCode(); const entry:Drop={code,amount,recipient:recipient.trim(),status:'pending'}; const pending=[entry,...drops]; save(pending); const sig=await transact(await buildDrop(new PublicKey(address),code,units)); save([{...entry,status:'sent',signature:sig},...drops]); setConfirm(false); setAmount('');setRecipient('');setCommand('');void refresh();} catch(e) {setError(`${e instanceof Error ? e.message : 'Could not create drop.'} ${code ? 'The code was saved below; check Devnet before retrying.' : ''}`);} finally {setBusy(false);} }
+ async function transact(tx:Transaction) { if (!wallet) throw Error('Your Solana wallet is still loading.'); const {signedTransaction} = await signTransaction({transaction:tx.serialize({requireAllSignatures:false,verifySignatures:false}),wallet,chain:'solana:devnet'}); const sig = await rpc.sendRawTransaction(signedTransaction); const result = await rpc.confirmTransaction(sig, 'confirmed'); if (result.value.err) throw Error('The transaction failed on Devnet.'); return sig; }
+ async function create() { if (!address || !wallet) return; let code = ''; try {setBusy(true); setError(''); const units=amountUnits(amount); await checkSenderFeePayer(new PublicKey(address)); code=generateCode(); const entry:Drop={code,amount,recipient:recipient.trim(),status:'pending'}; const pending=[entry,...drops]; save(pending); const sig=await transact(await buildDrop(new PublicKey(address),code,units)); save([{...entry,status:'sent',signature:sig},...drops]); setConfirm(false); setAmount('');setRecipient('');setCommand('');void refresh();} catch(e) {setError(`${e instanceof Error ? e.message : 'Could not create drop.'} ${code ? 'The code was saved below; check Devnet before retrying.' : ''}`);} finally {setBusy(false);} }
  async function cancel(drop:Drop) { if (!address) return; try {setBusy(true);setError(''); const sig=await transact(await buildDrop(new PublicKey(address),drop.code,0n,true)); save(drops.map(d=>d.code===drop.code?{...d,status:'cancelled',signature:sig}:d));void refresh();} catch(e){setError(e instanceof Error?e.message:'Refund failed.');} finally {setBusy(false);} }
  const bot = process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME;
  return <div className="shell"><aside className="sidebar"><div className="brand"><span className="brand-icon"><Gift size={20}/></span>sol<span>drop</span><i>.</i></div><div className="side-label">YOUR SPACE</div><a className="nav active" href="#home"><Home size={18}/> Overview</a><a className="nav" href="#send"><Send size={18}/> Send a drop</a><a className="nav" href="#activity"><Wallet size={18}/> Your drops</a><div className="side-bottom"><div className="network"><span/> Devnet <small>Solana test network</small></div><div className="sidebar-note"><ShieldCheck size={19}/><strong>Made for the moments that matter.</strong><p>Small gestures. Big feelings.</p></div></div></aside><main id="home"><header><div><div className="eyebrow">A LITTLE GOES A LONG WAY <span>✳</span></div><h1>Good to see you<span>.</span></h1><p>Send a little love, wherever they are.</p></div>{authenticated ? <button className="outline" onClick={()=>logout()}><LogOut size={16}/> Sign out</button> : <button className="outline" disabled={!ready} onClick={login}>Sign in <ArrowRight size={16}/></button>}</header>
@@ -31,4 +40,4 @@ function Dashboard() {
  {confirm && <div className="overlay"><div className="modal"><span className="modal-icon"><Gift size={25}/></span><span className="eyebrow">ONE LAST LOOK</span><h3>Ready to make their day?</h3><p>Review your drop before approving the transaction in your wallet.</p><div className="review"><div><span>Sending to</span><strong>{recipient}</strong></div><div><span>Amount</span><strong>${amount} USDC</strong></div><div><span>Network</span><strong>Solana Devnet</strong></div></div><button className="primary" disabled={busy} onClick={()=>void create()}>{busy?'Waiting for wallet…':'Confirm & create drop'} <ArrowRight size={18}/></button><button className="text-button" disabled={busy} onClick={()=>setConfirm(false)}>Go back</button></div></div>}
  </main></div>;
 }
-export default function Page() {const id=process.env.NEXT_PUBLIC_PRIVY_APP_ID; if (!id) return <div className="setup"><Gift/><h1>Welcome to SolDrop.</h1><p>Add NEXT_PUBLIC_PRIVY_APP_ID to apps/web/.env.local to get started.</p></div>; return <PrivyProvider appId={id} config={{loginMethods:['email','google'],embeddedWallets:{solana:{createOnLogin:'users-without-wallets'}}}}><Dashboard/></PrivyProvider>;}
+export default function Page() {const id=process.env.NEXT_PUBLIC_PRIVY_APP_ID; if (!id) return <div className="setup"><Gift/><h1>Welcome to SolDrop.</h1><p>Add NEXT_PUBLIC_PRIVY_APP_ID to apps/web/.env.local to get started.</p></div>; return <PrivyProvider appId={id} config={{loginMethods:['email','google'],embeddedWallets:{solana:{createOnLogin:'users-without-wallets'}},solana:privySolanaConfig,plugins:[defaultSolanaRpcs]}}><Dashboard/></PrivyProvider>;}

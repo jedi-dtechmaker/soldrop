@@ -8,7 +8,12 @@ import {createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAdd
 
 function required(name:string):string {const value=process.env[name];if(!value) throw new Error(`Missing ${name}`);return value;}
 const bot=new Bot(required('TELEGRAM_BOT_TOKEN'));
-const payer=Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(required('FEE_PAYER_KEYPAIR_PATH'),'utf8'))));
+function loadPayer():Keypair {
+ const json=process.env.FEE_PAYER_KEYPAIR_JSON || readFileSync(required('FEE_PAYER_KEYPAIR_PATH'),'utf8');
+ try {return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(json)));}
+ catch {throw new Error('Invalid bot fee payer keypair JSON.');}
+}
+const payer=loadPayer();
 const program=new PublicKey(required('ESCROW_PROGRAM_ID'));
 const mint=new PublicKey(process.env.USDC_MINT || '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU');
 if(mint.toBase58()!=='4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU') throw Error('Only the Devnet USDC mint is supported.');
@@ -70,4 +75,5 @@ bot.on('message:text',async ctx=>{
 });
 bot.catch(err=>console.error('Telegram error:',err.message));
 console.log(`SolDrop bot starting. Fee payer / claim authority: ${payer.publicKey.toBase58()}`);
+for(const signal of ['SIGINT','SIGTERM'] as const) process.once(signal,()=>{void bot.stop().then(()=>db.close()).catch(()=>{process.exitCode=1;});});
 bot.start();

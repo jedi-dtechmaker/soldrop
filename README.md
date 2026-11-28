@@ -46,7 +46,27 @@ The workflow in `.github/workflows/devnet-escrow.yml` builds the program on a Gi
 5. After the build succeeds and the wallet is funded, run the workflow again with **deploy** selected. It verifies that the program keypair matches `Anchor.toml`, deploys to Devnet, and checks the resulting account. No mainnet deployment is configured.
 6. After a successful deployment, set the program address printed in the workflow logs in both `NEXT_PUBLIC_ESCROW_PROGRAM_ID` in `apps/web/.env.local` and `ESCROW_PROGRAM_ID` in `apps/bot/.env`. Restart the web app and bot.
 
-The workflow has been linted locally but must still pass its first GitHub-hosted build and Devnet deployment. If either fails, inspect the Actions logs; never share secret values while troubleshooting.
+The program is deployed on Devnet. If a future workflow run fails, inspect the Actions logs; never share secret values while troubleshooting.
+
+## Hosting the Devnet demo
+
+The web app can run on Vercel and the Telegram bot as a single Render background worker, so your computer can be off. These are separate services; the escrow program is already deployed on Solana Devnet. Render's worker and persistent disk are paid resources; check the current price before creating them. The setup is for a test demo, not real payments.
+
+1. Push the latest source to GitHub. In Vercel, import the repository, select **Next.js**, set the project root to `apps/web`, and use Node.js 22.x or 24.x. Configure the following Vercel environment variables before deploying (copy the existing values from `apps/web/.env.local`):
+   - `NEXT_PUBLIC_PRIVY_APP_ID`
+   - `NEXT_PUBLIC_SOLANA_RPC_URL` (the Devnet RPC URL)
+   - `NEXT_PUBLIC_USDC_MINT`
+   - `NEXT_PUBLIC_ESCROW_PROGRAM_ID`
+   - `NEXT_PUBLIC_CLAIM_AUTHORITY`
+   - `NEXT_PUBLIC_TELEGRAM_BOT_USERNAME` (optional; excludes `@`)
+2. Deploy the web project and add its Vercel URL to the allowed domains in the Privy dashboard. Redeploy after changing any `NEXT_PUBLIC_` environment variable, which Next.js includes at build time. Configure Google login in Privy if you intend to use it.
+3. In Render, choose **New → Blueprint**, connect the repository and select the root `render.yaml`. Review the worker plan and disk pricing. When prompted, provide:
+   - `TELEGRAM_BOT_TOKEN`: the token already configured in `apps/bot/.env`.
+   - `FEE_PAYER_KEYPAIR_JSON`: the complete JSON from `.secrets/devnet-bot-keypair.json` (the **bot** keypair, not the program or deployer keypair). Paste it directly into Render's secret field, not into chat or GitHub.
+4. Start the Blueprint. It runs one worker and mounts `/var/data` for the bot's SQLite rate-limit database. Stop the local bot before using the hosted bot: two processes polling the same Telegram bot token conflict. The worker's printed public fee-payer address must equal `NEXT_PUBLIC_CLAIM_AUTHORITY` and have Devnet SOL.
+5. Sign in on the hosted web app, fund the displayed sender wallet with Devnet SOL and USDC, and test a complete drop and Telegram claim. Use only demo bank details. The bank payout remains simulated; the bot's in-progress conversations and receipts are not durable across worker restarts.
+
+The sender's drop codes are saved in the browser's local storage and are not shared between localhost and the hosted domain. Back up existing codes privately before changing browsers or origins. A disk preserves rate limits across worker restarts, but does not make them distributed across multiple bot instances. Do not scale this worker past one instance.
 
 ## Local development and optional local deployment
 
